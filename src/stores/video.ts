@@ -68,30 +68,34 @@ export const useVideoStore = defineStore("video", () => {
    */
   const fetchVideoInfo = async (
     targetUrl: string,
-    options: { silent?: boolean; customArgs?: string } = {},
+    options: { silent?: boolean; customArgs?: string; fastPlaylist?: boolean } = {},
   ): Promise<FetchedVideoData | null> => {
     const settingStore = useSettingStore();
     fetching.value = true;
     try {
       const { cookieFile, cookieBrowser } = await getCookieArgs();
-      const info = await invoke<VideoInfo>("fetch_video_info", {
+      const { info, playlistIncomplete } = await invoke<{
+        info: VideoInfo;
+        playlistIncomplete: boolean;
+      }>("fetch_video_info", {
         url: targetUrl,
         cookieFile,
         cookieBrowser,
         proxy: settingStore.proxy || null,
         customArgs: options.customArgs ?? settingStore.defaultCustomArgs,
+        fastPlaylist: options.fastPlaylist ?? false,
       });
       let videoInfo: VideoInfo;
       let isPlaylist = false;
       let playlistEntries: PlaylistEntry[] = [];
 
-      const entries = filterPlaylistEntries(info.entries || []);
+      const entries = filterPlaylistEntries(info.entries || [], info.requested_entries);
 
       if ((info._type === "playlist" || info._type === "multi_video") && entries.length) {
         isPlaylist = true;
         playlistEntries = entries.map((e, i) => ({
           id: e.id || String(i + 1),
-          title: e.title || `第 ${i + 1} P`,
+          title: e.title || i18n.global.t("detail.playlistPart", { n: i + 1 }),
           duration: e.duration ?? null,
           url: e.url || "",
           playlist_index: e.playlist_index,
@@ -147,9 +151,14 @@ export const useVideoStore = defineStore("video", () => {
         audioFormats,
         isPlaylist,
         playlistEntries,
+        playlistIncomplete,
+        playlistOverview:
+          isPlaylist &&
+          entries.some((entry) => entry._type === "url" || entry._type === "url_transparent"),
       };
     } catch (e: unknown) {
-      const raw = e instanceof Error ? e.message : String(e) || "获取视频信息失败";
+      const raw =
+        e instanceof Error ? e.message : String(e) || i18n.global.t("home.quickPrepareFailed");
       if (/err_ytdlp_not_installed/.test(raw)) {
         const statusStore = useStatusStore();
         statusStore.showYtdlpSetupModal = true;

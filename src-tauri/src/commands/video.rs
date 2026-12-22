@@ -1,7 +1,6 @@
 //! 视频信息获取与 Cookie 管理
 
 use crate::utils;
-use serde_json::Value;
 use tauri::AppHandle;
 
 use super::support;
@@ -163,10 +162,15 @@ pub async fn fetch_video_info(
     cookie_browser: Option<String>,
     proxy: Option<String>,
     custom_args: Option<String>,
-) -> Result<Value, String> {
+    fast_playlist: Option<bool>,
+) -> Result<support::VideoAnalysis, String> {
     let custom_args = utils::parse_custom_ytdlp_args(custom_args.as_deref().unwrap_or_default())?;
-    let extra_args: Vec<&str> = custom_args.iter().map(String::as_str).collect();
-    support::run_ytdlp_json(
+    let mut extra_args: Vec<&str> = custom_args.iter().map(String::as_str).collect();
+    if fast_playlist.unwrap_or(false) {
+        // List playlist entries only in analysis. Never add this switch to download commands.
+        extra_args.push("--flat-playlist");
+    }
+    support::analyze_video_json(
         &app,
         &url,
         &extra_args,

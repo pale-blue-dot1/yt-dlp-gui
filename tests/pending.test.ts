@@ -3,6 +3,7 @@ import { createPinia, disposePinia, setActivePinia } from "pinia";
 import { createPersistedState } from "pinia-plugin-persistedstate";
 import { useSettingStore } from "@/stores/setting";
 import { createPendingItem, usePendingStore } from "@/stores/pending";
+import { normalizeTaskParams } from "@/utils/taskParams";
 import type { FetchedVideoData, VideoFormat } from "@/types";
 
 vi.mock("@/locales", () => ({ resolveLocale: () => "en-US", setI18nLocale: vi.fn() }));
@@ -207,4 +208,171 @@ test("codec preferences restore through the existing setting persistence", () =>
   expect(useSettingStore(restored).preferredVideoCodec).toBe("h264");
   expect(useSettingStore(restored).preferredAudioCodec).toBe("aac");
   disposePinia(restored);
+});
+
+test("preselects one matching subtitle only when the standard setting is enabled", () => {
+  const settings = useSettingStore();
+  const track = [{ ext: "vtt", url: "https://example.com/sub.vtt" }];
+  const video = {
+    ...data,
+    videoInfo: {
+      ...data.videoInfo,
+      subtitles: { en: track, "en-US": track, live_chat: track },
+      automatic_captions: { "en-US": track, fr: track },
+    },
+  };
+
+  expect(createPendingItem(video).selectedSubtitles).toEqual([]);
+  settings.autoSelectSubtitles = true;
+  expect(createPendingItem(video).selectedSubtitles).toEqual(["sub:en-US"]);
+  expect(createPendingItem(video, true).selectedSubtitles).toEqual([]);
+  expect(createPendingItem({ ...video, isPlaylist: true }).selectedSubtitles).toEqual([]);
+
+  settings.defaultDownloadMode = "audio";
+  expect(createPendingItem(video).selectedSubtitles).toEqual([]);
+});
+
+test("uses a matching automatic subtitle or the generic language, without selecting other languages", () => {
+  const settings = useSettingStore();
+  settings.autoSelectSubtitles = true;
+  const track = [{ ext: "vtt", url: "https://example.com/sub.vtt" }];
+  const video = {
+    ...data,
+    videoInfo: {
+      ...data.videoInfo,
+      subtitles: { en: track, "en-US": [] },
+      automatic_captions: { "en-US": track },
+    },
+  };
+
+  expect(createPendingItem(video).selectedSubtitles).toEqual(["auto:en-US"]);
+  video.videoInfo.automatic_captions["en-US"] = [];
+  expect(createPendingItem(video).selectedSubtitles).toEqual(["sub:en"]);
+  video.videoInfo.subtitles.en = [];
+  expect(createPendingItem(video).selectedSubtitles).toEqual([]);
+});
+
+test("quick downloads prefer the selected frame rate within the quality limit", () => {
+  const settings = useSettingStore();
+  settings.quickMaxHeight = 1080;
+  settings.preferredVideoCodec = "h264";
+
+  const video = {
+    ...data,
+    videoFormats: [
+      { ...format("4k60"), vcodec: "avc1", height: 2160, fps: 60 },
+      { ...format("h264-30"), vcodec: "avc1", height: 1080, fps: 29.97 },
+      { ...format("vp9-60"), vcodec: "vp9", height: 1080, fps: 59.94 },
+    ],
+  };
+
+  expect(createPendingItem(video, true).selectedVideoFormat).toBe("h264-30");
+  settings.quickPreferredFps = 60;
+  expect(createPendingItem(video, true).selectedVideoFormat).toBe("vp9-60");
+  expect(createPendingItem(video).selectedVideoFormat).toBe("4k60");
+  settings.quickPreferredFps = 30;
+  expect(createPendingItem(video, true).selectedVideoFormat).toBe("h264-30");
+
+  settings.quickPreferredFps = 60;
+  video.videoFormats.pop();
+  expect(createPendingItem(video, true).selectedVideoFormat).toBe("h264-30");
+});
+
+test("normal, quick and refreshed items retain their original title rule", () => {
+  const settings = useSettingStore();
+  const store = usePendingStore();
+  settings.titleRegex = String.raw`^prefix\s+`;
+  settings.titleReplacement = "";
+  const id = store.add(data);
+  const quick = createPendingItem(data, true);
+  settings.titleRegex = "";
+  settings.titleReplacement = "new";
+  store.refresh(id, data);
+  expect(store.activeItem).toMatchObject({
+    titleRegex: String.raw`^prefix\s+`,
+    titleReplacement: "",
+  });
+  expect(quick).toMatchObject({ titleRegex: String.raw`^prefix\s+`, titleReplacement: "" });
+  expect(createPendingItem(data).titleRegex).toBe("");
+});
+
+test("restored legacy tasks stay disabled and saved rules survive retries", () => {
+  expect(normalizeTaskParams()).toMatchObject({ titleRegex: null, titleReplacement: null });
+  const pattern = String.raw`^prefix\s+`;
+  expect(normalizeTaskParams({ titleRegex: pattern, titleReplacement: "" })).toMatchObject({
+    titleRegex: pattern,
+    titleReplacement: "",
+  });
+});
+
+test("refresh updates the incomplete playlist indicator without replacing the selection", () => {
+  const store = usePendingStore();
+  const playlist = {
+    ...data,
+    isPlaylist: true,
+    playlistEntries: [{ id: "3", title: "Three", url: "", duration: 60, playlist_index: 3 }],
+  };
+  const id = store.add({ ...playlist, playlistIncomplete: true });
+  expect(store.activeItem?.playlistIncomplete).toBe(true);
+  store.refresh(id, { ...playlist, playlistIncomplete: false });
+  expect(store.activeItem?.playlistIncomplete).toBe(false);
+  expect(store.activeItem?.selectedPlaylistItems).toEqual([3]);
+});
+
+test("single-video codec preference cannot replace original audio with a dub", () => {
+  const settings = useSettingStore();
+  settings.preferredAudioCodec = "aac";
+  const original = {
+    ...format("original"),
+    language: "es",
+    format_note: "original",
+    acodec: "opus",
+  };
+  const dub = { ...format("dub"), language: "ru", format_note: "dubbed", acodec: "mp4a.40.2" };
+  expect(createPendingItem({ ...data, audioFormats: [original, dub] }).selectedAudioFormat).toBe(
+    "original",
+  );
+  const sameLanguage = { ...original, format_id: "same-language", acodec: "mp4a.40.2" };
+  expect(
+    createPendingItem({ ...data, audioFormats: [original, dub, sameLanguage] }).selectedAudioFormat,
+  ).toBe("same-language");
+});
+
+test("normal, quick and refreshed playlists default to automatic audio per entry", () => {
+  useSettingStore().preferredAudioCodec = "aac";
+  const source = {
+    ...codecData(),
+    isPlaylist: true,
+    playlistEntries: [
+      { id: "first", title: "First", duration: 60, url: "", playlist_index: 1 },
+      { id: "second", title: "Second", duration: 60, url: "", playlist_index: 2 },
+    ],
+  };
+  const store = usePendingStore();
+  const id = store.add(source);
+  expect(store.activeItem?.selectedAudioFormat).toBe("");
+  expect(createPendingItem(source, true).selectedAudioFormat).toBe("");
+  store.refresh(id, source);
+  expect(store.activeItem?.selectedAudioFormat).toBe("");
+  store.activeItem!.selectedAudioFormat = "aac";
+  store.refresh(id, source);
+  expect(store.activeItem?.selectedAudioFormat).toBe("aac");
+});
+
+test("full refresh clears playlist overview and preserves selected entry numbers", () => {
+  const store = usePendingStore();
+  const overview = {
+    ...data,
+    playlistOverview: true,
+    isPlaylist: true,
+    playlistEntries: [
+      { id: "one", title: "One", duration: 60, url: "", playlist_index: 1 },
+      { id: "three", title: "Three", duration: 60, url: "", playlist_index: 3 },
+    ],
+  };
+  const id = store.add(overview);
+  store.activeItem!.selectedPlaylistItems = [3];
+  store.refresh(id, { ...overview, playlistOverview: false });
+  expect(store.activeItem?.playlistOverview).toBe(false);
+  expect(store.activeItem?.selectedPlaylistItems).toEqual([3]);
 });

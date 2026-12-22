@@ -5,7 +5,7 @@ import { useSettingStore } from "@/stores/setting";
 import { useI18n } from "vue-i18n";
 import type { VideoFormat, VideoInfo } from "@/types";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const settingStore = useSettingStore();
 
 const props = defineProps<{
@@ -13,6 +13,7 @@ const props = defineProps<{
   audioFormats: VideoFormat[];
   videoInfo: VideoInfo;
   extractAudio?: boolean;
+  isPlaylist?: boolean;
 }>();
 
 const downloadMode = defineModel<"default" | "video" | "audio">("downloadMode", {
@@ -47,7 +48,8 @@ const createCodecOptions = (formats: VideoFormat[]) => {
   const codecs = new Map<string, string>();
   for (const format of formats) {
     const codec = format.vcodec && format.vcodec !== "none" ? format.vcodec : format.acodec;
-    codecs.set(getCodecKey(codec), getCodecLabel(codec));
+    const key = getCodecKey(codec);
+    codecs.set(key, key === "unknown" ? t("common.unknown") : getCodecLabel(codec));
   }
   return [
     { label: t("detail.allCodecs"), value: "all" },
@@ -87,8 +89,9 @@ const isLive = computed(
 /** 视频格式下拉选项（规范化固定结构：清晰度+帧率 · 编码 · 动态范围 · 容器 · 大小 · 编号） */
 const videoFormatOptions = computed(() => {
   const duration = props.videoInfo.duration || 0;
+  const context = { t, locale: locale?.value };
   return filteredVideoFormats.value.map((f) => {
-    const n = normalizeVideoFormat(f, duration);
+    const n = normalizeVideoFormat(f, duration, context);
     const parts = [
       `${n.resolutionLabel}${n.fpsLabel ? ` ${n.fpsLabel}` : ""}`,
       n.codec,
@@ -107,8 +110,9 @@ const videoFormatOptions = computed(() => {
 /** 音频格式下拉选项（规范化固定结构：[语言 · 角色] · 码率 · 编码 · 声道 · 容器 · 大小 · 编号） */
 const audioFormatOptions = computed(() => {
   const duration = props.videoInfo.duration || 0;
+  const context = { t, locale: locale?.value };
   return filteredAudioFormats.value.map((f) => {
-    const n = normalizeAudioFormat(f, duration);
+    const n = normalizeAudioFormat(f, duration, context);
     const langInfo = [n.languageLabel || n.language, n.roleLabel].filter(Boolean).join(" · ");
     const parts = [
       langInfo ? `[${langInfo}]` : "",
@@ -136,14 +140,17 @@ const handleVideoCodecChange = (value: string) => {
 };
 
 const handleAudioCodecChange = (value: string) => {
-  settingStore.preferredAudioCodec = value;
+  if (!props.isPlaylist) settingStore.preferredAudioCodec = value;
   selectedAudioCodec.value = value;
+  if (props.isPlaylist && !selectedAudioFormat.value) return;
   const visibleSelections = selectedAudioFormat.value
     .split("+")
     .filter((id) => filteredAudioFormats.value.some((format) => format.format_id === id));
   selectedAudioFormat.value = visibleSelections.length
     ? visibleSelections.join("+")
-    : filteredAudioFormats.value[0]?.format_id || "";
+    : props.isPlaylist
+      ? ""
+      : filteredAudioFormats.value[0]?.format_id || "";
 };
 
 watch(
@@ -176,6 +183,10 @@ watch(
   ],
   () => {
     const preferred = settingStore.preferredAudioCodec;
+    if (props.isPlaylist && !selectedAudioFormat.value) {
+      selectedAudioCodec.value = "all";
+      return;
+    }
     const selectedIds = selectedAudioFormat.value.split("+");
     const selectionsMatch = props.audioFormats
       .filter((format) => selectedIds.includes(format.format_id))
@@ -240,15 +251,22 @@ watch(
         />
         <n-select
           :value="
-            multipleAudio ? selectedAudioFormat.split('+').filter(Boolean) : selectedAudioFormat
+            multipleAudio
+              ? selectedAudioFormat.split('+').filter(Boolean)
+              : selectedAudioFormat || null
           "
           :multiple="multipleAudio"
           :options="audioFormatOptions"
+          :placeholder="isPlaylist ? $t('detail.automaticPlaylistAudio') : undefined"
+          :clearable="isPlaylist"
           size="small"
           style="min-width: 0"
           @update:value="handleAudioFormatChange"
         />
       </n-flex>
+      <n-text v-if="isPlaylist && downloadMode !== 'video' && selectedAudioFormat" depth="3">
+        {{ $t("detail.playlistAudioIdHint") }}
+      </n-text>
     </n-flex>
   </n-card>
 </template>

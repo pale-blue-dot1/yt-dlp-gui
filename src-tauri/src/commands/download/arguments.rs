@@ -40,8 +40,16 @@ pub(super) fn requires_ffmpeg(params: &DownloadParams) -> bool {
         || params.end_time.is_some()
 }
 
+fn is_m4a_recode(params: &DownloadParams) -> bool {
+    params.recode_format.as_deref() == Some("m4a")
+}
+
+fn explicitly_extracts_audio(params: &DownloadParams) -> bool {
+    params.extract_audio || is_m4a_recode(params)
+}
+
 fn requires_audio_extraction(params: &DownloadParams) -> bool {
-    params.extract_audio
+    explicitly_extracts_audio(params)
         || (params.download_mode == "audio"
             && params
                 .audio_format
@@ -52,6 +60,24 @@ fn requires_audio_extraction(params: &DownloadParams) -> bool {
 /// 根据下载模式与格式选择，构建 `-f` 格式参数。
 /// `no_merge` 为 true 时用逗号分别下载各格式，不丢弃已选音轨。
 fn build_format_args(params: &DownloadParams) -> Vec<String> {
+    // The first item's videoHasAudio flag cannot describe the same ID in later entries.
+    if params.download_mode == "default"
+        && !explicitly_extracts_audio(params)
+        && !params.no_playlist
+        && params.playlist_items.is_some()
+        && params.audio_format.as_deref().is_none_or(str::is_empty)
+    {
+        if let Some(video) = params.video_format.as_deref().filter(|id| !id.is_empty()) {
+            let selector = if params.no_merge {
+                format!("{video}/bestvideo/best[vcodec!=none],bestaudio")
+            } else {
+                format!(
+                    "{video}[vcodec!=none][acodec!=none]/{video}[vcodec!=none]+bestaudio/bestvideo+bestaudio/best"
+                )
+            };
+            return vec!["-f".to_string(), selector];
+        }
+    }
     let mut args = build_format_selector_args(params);
     let selected_video = params
         .video_format
@@ -62,7 +88,7 @@ fn build_format_args(params: &DownloadParams) -> Vec<String> {
         .as_deref()
         .is_some_and(|format| !format.is_empty());
     let has_explicit_format = match params.download_mode.as_str() {
-        _ if params.extract_audio => selected_audio,
+        _ if explicitly_extracts_audio(params) => selected_audio,
         "audio" => selected_audio,
         "video" => selected_video,
         _ => selected_video || selected_audio,
@@ -75,7 +101,7 @@ fn build_format_args(params: &DownloadParams) -> Vec<String> {
         && args.len() == 2
     {
         let fallback = match params.download_mode.as_str() {
-            _ if params.extract_audio => "bestaudio/best",
+            _ if explicitly_extracts_audio(params) => "bestaudio/best",
             "audio" => "bestaudio",
             "video" => "bestvideo/best",
             _ if params.video_format.as_deref().is_none_or(str::is_empty) => "bestaudio/best",
@@ -107,7 +133,7 @@ fn build_format_args(params: &DownloadParams) -> Vec<String> {
     }
     if params.download_mode == "default"
         && !params.no_merge
-        && !params.extract_audio
+        && !explicitly_extracts_audio(params)
         && params.audio_format.as_deref().is_some_and(|value| {
             !value.is_empty() && (value.contains('+') || params.video_has_audio)
         })
@@ -121,7 +147,7 @@ fn build_format_selector_args(params: &DownloadParams) -> Vec<String> {
     // Audio extraction should fetch the chosen audio directly when available.
     // Downloading and merging video first wastes bandwidth and can make FFmpeg
     // extract the video's embedded soundtrack instead of the selected language.
-    if params.extract_audio {
+    if explicitly_extracts_audio(params) {
         let audio = params
             .audio_format
             .as_deref()
@@ -189,6 +215,17 @@ fn build_format_selector_args(params: &DownloadParams) -> Vec<String> {
                 _ => Vec::new(),
             }
         }
+    }
+}
+
+fn append_title_replacement_args(args: &mut Vec<String>, params: &DownloadParams) {
+    if let Some(pattern) = params.title_regex.as_ref().filter(|value| !value.is_empty()) {
+        args.extend([
+            "--replace-in-metadata".to_string(),
+            "title".to_string(),
+            pattern.clone(),
+            params.title_replacement.clone().unwrap_or_default(),
+        ]);
     }
 }
 
@@ -279,36 +316,12 @@ pub(super) fn build_download_args(
     if params.embed_chapters {
         args.push("--embed-chapters".to_string());
     }
-    // SponsorBlock：移除赞助片段
+    // “跳过赞助片段”只移除 sponsor，不剪掉插曲等其他类别。
     if params.sponsorblock_remove {
         args.push("--sponsorblock-remove".to_string());
-        args.push("all".to_string());
+        args.push("sponsor".to_string());
     }
-    // 提取音频模式
-    if requires_audio_extraction(params) {
-        args.push("-x".to_string());
-        if let Some(ref fmt) = params.audio_convert_format {
-            if !fmt.is_empty() {
-                args.push("--audio-format".to_string());
-                args.push(fmt.clone());
-            }
-        }
-    }
-    if let Some(ref fmt) = params.recode_format {
-        if !fmt.is_empty() {
-            args.push("--recode-video".to_string());
-            args.push(fmt.clone());
-        }
-    }
-    // 重新混流 / 合并封装格式（无需二次编码，解决 Issue #51, #33, #30）
-    if let Some(ref remux) = params.remux_format {
-        if !remux.is_empty() && remux != "auto" {
-            args.push("--remux-video".to_string());
-            args.push(remux.clone());
-            args.push("--merge-output-format".to_string());
-            args.push(remux.clone());
-        }
-    }
+    append_encoding_args(&mut args, params);
     if let Some(ref rate) = params.limit_rate {
         if !rate.is_empty() {
             args.push("-r".to_string());
@@ -322,6 +335,8 @@ pub(super) fn build_download_args(
             args.push(format!("FFmpeg:{}", ffmpeg_args));
         }
     }
+    append_title_replacement_args(&mut args, params);
+
     // 用户自定义 yt-dlp 附加参数（如 --sleep-requests、--sleep-interval 等，解决 Issue #50）
     if let Some(ref custom) = params.custom_args {
         if !custom.trim().is_empty() {
@@ -356,6 +371,40 @@ pub(super) fn build_download_args(
 
     // URL 由调用方在追加完全部选项后通过 utils::append_url_args 放到 `--` 之后
     Ok(args)
+}
+
+fn append_encoding_args(args: &mut Vec<String>, params: &DownloadParams) {
+    // An M4A container can also carry video. Use yt-dlp’s audio postprocessor
+    // to guarantee the audio-only AAC output offered by the recode selector.
+    if is_m4a_recode(params) {
+        args.extend(["-x", "--audio-format", "m4a"].map(str::to_string));
+        return;
+    }
+    // 提取音频模式
+    if requires_audio_extraction(params) {
+        args.push("-x".to_string());
+        if let Some(ref fmt) = params.audio_convert_format {
+            if !fmt.is_empty() {
+                args.push("--audio-format".to_string());
+                args.push(fmt.clone());
+            }
+        }
+    }
+    if let Some(ref fmt) = params.recode_format {
+        if !fmt.is_empty() {
+            args.push("--recode-video".to_string());
+            args.push(fmt.clone());
+        }
+    }
+    // 重新混流 / 合并封装格式（无需二次编码，解决 Issue #51, #33, #30）
+    if let Some(ref remux) = params.remux_format {
+        if !remux.is_empty() && remux != "auto" {
+            args.push("--remux-video".to_string());
+            args.push(remux.clone());
+            args.push("--merge-output-format".to_string());
+            args.push(remux.clone());
+        }
+    }
 }
 
 fn append_time_range_args(args: &mut Vec<String>, params: &DownloadParams) {
@@ -636,7 +685,10 @@ mod subtitle_arg_tests {
 
 #[cfg(test)]
 mod ffmpeg_requirement_tests {
-    use super::{build_format_args, requires_audio_extraction, requires_ffmpeg, DownloadParams};
+    use super::{
+        append_encoding_args, build_format_args, requires_audio_extraction, requires_ffmpeg,
+        DownloadParams,
+    };
 
     fn params() -> DownloadParams {
         DownloadParams {
@@ -668,6 +720,8 @@ mod ffmpeg_requirement_tests {
             limit_rate: None,
             ffmpeg_args: None,
             custom_args: None,
+            title_regex: None,
+            title_replacement: None,
             subtitles: Vec::new(),
             start_time: None,
             end_time: None,
@@ -676,6 +730,23 @@ mod ffmpeg_requirement_tests {
             playlist_items: None,
             live_from_start: false,
         }
+    }
+
+    #[test]
+    fn m4a_recode_selects_audio_and_does_not_run_video_postprocessors() {
+        let mut value = params();
+        value.recode_format = Some("m4a".to_string());
+        value.audio_convert_format = Some("mp3".to_string());
+        value.remux_format = Some("mkv".to_string());
+
+        let mut args = Vec::new();
+        append_encoding_args(&mut args, &value);
+        assert_eq!(args, ["-x", "--audio-format", "m4a"]);
+        assert_eq!(build_format_args(&value), ["-f", "140"]);
+        assert!(requires_ffmpeg(&value));
+
+        value.audio_format = None;
+        assert_eq!(build_format_args(&value), ["-f", "bestaudio/best"]);
     }
 
     #[test]
@@ -849,6 +920,32 @@ mod ffmpeg_requirement_tests {
     }
 
     #[test]
+    fn playlist_automatic_audio_does_not_pin_the_first_audio_id() {
+        let mut value = params();
+        value.playlist_items = Some("1,2".into());
+        value.audio_format = None;
+        // Whether the first item's selected ID is combined must not affect later items.
+        for first_has_audio in [false, true] {
+            value.video_has_audio = first_has_audio;
+            assert!(requires_ffmpeg(&value));
+            assert_eq!(
+                build_format_args(&value),
+                [
+                    "-f",
+                    "137[vcodec!=none][acodec!=none]/137[vcodec!=none]+bestaudio/bestvideo+bestaudio/best"
+                ]
+            );
+        }
+        value.no_merge = true;
+        assert_eq!(
+            build_format_args(&value),
+            ["-f", "137/bestvideo/best[vcodec!=none],bestaudio"]
+        );
+        value.download_mode = "audio".into();
+        assert_eq!(build_format_args(&value), ["-f", "bestaudio/best"]);
+    }
+
+    #[test]
     fn playlist_entries_can_fall_back_when_format_ids_differ() {
         let mut value = params();
         value.playlist_items = Some("1,2".into());
@@ -888,5 +985,38 @@ mod ffmpeg_requirement_tests {
         value.start_time = None;
         value.remux_format = Some("mkv".into());
         assert!(requires_ffmpeg(&value));
+    }
+}
+
+#[cfg(test)]
+mod metadata_replacement_tests {
+    use super::{append_title_replacement_args, DownloadParams};
+
+    #[test]
+    fn empty_or_missing_regex_does_not_add_arguments() {
+        for title_regex in [None, Some(String::new())] {
+            let params = DownloadParams {
+                title_regex,
+                title_replacement: Some("ignored".into()),
+                ..Default::default()
+            };
+            let mut args = Vec::new();
+            append_title_replacement_args(&mut args, &params);
+            assert!(args.is_empty());
+        }
+    }
+
+    #[test]
+    fn preserves_regex_and_replacement_as_separate_arguments() {
+        for (title_replacement, expected) in [(Some(""), ""), (Some(r"\1 ✨"), r"\1 ✨"), (None, "")] {
+            let params = DownloadParams {
+                title_regex: Some(r"^prefix\s+(.*)".into()),
+                title_replacement: title_replacement.map(str::to_string),
+                ..Default::default()
+            };
+            let mut args = Vec::new();
+            append_title_replacement_args(&mut args, &params);
+            assert_eq!(args, ["--replace-in-metadata", "title", r"^prefix\s+(.*)", expected]);
+        }
     }
 }

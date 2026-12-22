@@ -35,12 +35,15 @@ pub fn get_ytdlp_latest_release_url() -> String {
 /// 当前平台下 yt-dlp 可执行文件在对应通道中的资产名。
 /// 三个通道的构建产物使用相同的资产文件名。
 pub fn get_ytdlp_asset_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "yt-dlp.exe"
-    } else if cfg!(target_os = "macos") {
-        "yt-dlp_macos"
-    } else {
-        "yt-dlp_linux"
+    ytdlp_asset_for_platform(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn ytdlp_asset_for_platform(os: &str, arch: &str) -> &'static str {
+    match (os, arch) {
+        ("windows", "aarch64") => "yt-dlp_arm64.exe",
+        ("windows", _) => "yt-dlp.exe",
+        ("macos", _) => "yt-dlp_macos",
+        _ => "yt-dlp_linux",
     }
 }
 
@@ -177,5 +180,16 @@ mod tests {
         let (zip, checksum) = get_deno_release_urls("v2.9.8");
         assert!(zip.starts_with("https://github.com/denoland/deno/releases/download/v2.9.8/"));
         assert_eq!(checksum, format!("{}.sha256sum", zip));
+    }
+
+    #[test]
+    fn selects_native_ytdlp_for_windows_on_arm_only() {
+        assert_eq!(
+            ytdlp_asset_for_platform("windows", "aarch64"),
+            "yt-dlp_arm64.exe"
+        );
+        assert_eq!(ytdlp_asset_for_platform("windows", "x86_64"), "yt-dlp.exe");
+        assert_eq!(ytdlp_asset_for_platform("macos", "aarch64"), "yt-dlp_macos");
+        assert_eq!(ytdlp_asset_for_platform("linux", "x86_64"), "yt-dlp_linux");
     }
 }

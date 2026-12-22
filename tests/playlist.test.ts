@@ -45,3 +45,28 @@ test("sorts and deduplicates selections without mutating UI state", () => {
   expect(selected).toEqual([3, 1, 3]);
   expect(getPlaylistDownloadOptions(false, [])).toEqual({ noPlaylist: true, playlistItems: null });
 });
+
+test("preserves out-of-order flat playlist numbers from requested entries", () => {
+  const entries = [
+    { playlist_index: undefined, id: "late" },
+    null,
+    { id: "early", playlist_index: 10 },
+  ];
+  const filtered = filterPlaylistEntries(entries, [1999, 7, 2]);
+  expect(filtered.map((entry) => entry.playlist_index)).toEqual([1999, 2]);
+  expect(getPlaylistDownloadOptions(true, [filtered[0].playlist_index])?.playlistItems).toBe(
+    "1999",
+  );
+});
+
+test("combines adjacent choices without downloading omitted indices", () => {
+  expect(getPlaylistDownloadOptions(true, [13, 2, 1, 7, 2, 3, 11, 12])?.playlistItems).toBe(
+    "1:3,7,11:13",
+  );
+  expect(getPlaylistDownloadOptions(true, [10, 11])?.playlistItems).toBe("10:11");
+});
+
+test("keeps a large contiguous selection below process argument limits", () => {
+  const selected = Array.from({ length: 10_000 }, (_, i) => i + 1);
+  expect(getPlaylistDownloadOptions(true, selected)?.playlistItems).toBe("1:10000");
+});

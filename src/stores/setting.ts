@@ -34,6 +34,7 @@ export const useSettingStore = defineStore(
     /** 快速下载默认参数 */
     const quickDownloadMode = ref<"default" | "video" | "audio">("default");
     const quickMaxHeight = ref(1080);
+    const quickPreferredFps = ref(0);
     const quickEmbedThumbnail = ref(false);
     const quickWriteThumbnail = ref(false);
     const quickWriteDescription = ref(false);
@@ -72,6 +73,8 @@ export const useSettingStore = defineStore(
     /** 文件名静态前缀/后缀（后缀插入扩展名前） */
     const filenamePrefix = ref("");
     const filenameSuffix = ref("");
+    const titleRegex = ref("");
+    const titleReplacement = ref("");
 
     /** 并发分片数，0 = 不启用 */
     const concurrentFragments = ref(0);
@@ -91,6 +94,7 @@ export const useSettingStore = defineStore(
 
     /** 标准流程新解析任务的默认额外选项 */
     const defaultEmbedSubs = ref(false);
+    const autoSelectSubtitles = ref(false);
     const defaultEmbedThumbnail = ref(false);
     const defaultWriteThumbnail = ref(false);
     const defaultWriteDescription = ref(false);
@@ -167,6 +171,7 @@ export const useSettingStore = defineStore(
       homeDownloadBehavior,
       quickDownloadMode,
       quickMaxHeight,
+      quickPreferredFps,
       quickEmbedThumbnail,
       quickWriteThumbnail,
       quickWriteDescription,
@@ -189,6 +194,8 @@ export const useSettingStore = defineStore(
       playlistSubfolders,
       filenamePrefix,
       filenameSuffix,
+      titleRegex,
+      titleReplacement,
       concurrentFragments,
       noOverwrites,
       defaultFfmpegArgs,
@@ -197,6 +204,7 @@ export const useSettingStore = defineStore(
       preferredVideoCodec,
       preferredAudioCodec,
       defaultEmbedSubs,
+      autoSelectSubtitles,
       defaultEmbedThumbnail,
       defaultWriteThumbnail,
       defaultWriteDescription,

@@ -18,7 +18,10 @@ vi.mock("@/utils/format", () => ({ showErrorDialog: vi.fn() }));
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockResolvedValue({ title: "Video", formats: [] });
+  vi.mocked(invoke).mockResolvedValue({
+    info: { title: "Video", formats: [] },
+    playlistIncomplete: false,
+  });
 });
 
 test("does not request Deno installation when an alternate runtime is selected", async () => {
@@ -39,16 +42,20 @@ test("applies global custom arguments when fetching metadata", async () => {
 
 test.each(["playlist", "multi_video"])("recognizes %s posts with multiple videos", async (type) => {
   vi.mocked(invoke).mockResolvedValue({
-    _type: type,
-    title: "Post",
-    entries: [
-      { id: "first", title: "First", formats: [], playlist_index: 1 },
-      null,
-      { id: "third", title: "Third", formats: [], playlist_index: 3 },
-    ],
+    info: {
+      _type: type,
+      title: "Post",
+      entries: [
+        { id: "first", title: "First", formats: [], playlist_index: 1 },
+        null,
+        { id: "third", title: "Third", formats: [], playlist_index: 3 },
+      ],
+    },
+    playlistIncomplete: true,
   });
   const result = await useVideoStore().fetchVideoInfo("https://example.com/post");
   expect(result?.isPlaylist).toBe(true);
+  expect(result?.playlistIncomplete).toBe(true);
   expect(result?.playlistEntries.map((entry) => entry.playlist_index)).toEqual([1, 3]);
 });
 
@@ -65,5 +72,50 @@ test("uses task or quick arguments for metadata refresh, including an explicit e
   expect(invoke).toHaveBeenLastCalledWith(
     "fetch_video_info",
     expect.objectContaining({ customArgs: "" }),
+  );
+});
+
+test("fast playlist analysis keeps remote entries and original item numbers", async () => {
+  vi.mocked(invoke).mockResolvedValue({
+    info: {
+      _type: "playlist",
+      title: "Large playlist",
+      requested_entries: [2, 5, 9],
+      entries: [
+        { _type: "url", id: "first", url: "https://example.com/first" },
+        null,
+        {
+          _type: "url_transparent",
+          id: "last",
+          url: "https://example.com/last",
+        },
+      ],
+    },
+    playlistIncomplete: false,
+  });
+  const result = await useVideoStore().fetchVideoInfo("https://example.com/collection", {
+    fastPlaylist: true,
+  });
+  expect(invoke).toHaveBeenCalledWith(
+    "fetch_video_info",
+    expect.objectContaining({
+      fastPlaylist: true,
+      customArgs: "--compat-opt no-certifi --sleep-requests 2",
+    }),
+  );
+  expect(result?.playlistEntries.map((entry) => entry.playlist_index)).toEqual([2, 9]);
+  expect(result?.playlistOverview).toBe(true);
+  expect(result?.playlistIncomplete).toBe(false);
+  expect(result?.videoFormats).toEqual([]);
+});
+
+test("enabling fast playlists does not mark a single video as an overview", async () => {
+  const store = useVideoStore();
+  const result = await store.fetchVideoInfo("https://example.com/video", { fastPlaylist: true });
+  expect(result?.playlistOverview).toBe(false);
+  await store.fetchVideoInfo("https://example.com/video");
+  expect(invoke).toHaveBeenLastCalledWith(
+    "fetch_video_info",
+    expect.objectContaining({ fastPlaylist: false }),
   );
 });

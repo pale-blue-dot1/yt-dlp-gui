@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { useSettingStore } from "@/stores/setting";
-import { getCodecKey } from "@/utils/formats";
-import type { FetchedVideoData, PendingItem, VideoFormat } from "@/types";
+import { getCodecKey, selectPreferredAudioFormat } from "@/utils/formats";
+import type { FetchedVideoData, PendingItem, VideoFormat, VideoInfo } from "@/types";
 
 const generateId = () => `pd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -9,16 +9,41 @@ const selectVideoFormat = (
   formats: VideoFormat[],
   preferredCodec: string,
   maxHeight?: number,
+  preferredFps?: number,
 ): string => {
   const withinHeight = maxHeight
     ? formats.filter((format) => format.height != null && format.height <= maxHeight)
     : formats;
-  const candidates = withinHeight.length ? withinHeight : formats;
+  const qualityCandidates = withinHeight.length ? withinHeight : formats;
+  const fpsCandidates = preferredFps
+    ? qualityCandidates.filter(
+        (format) => format.fps != null && Math.round(format.fps) === preferredFps,
+      )
+    : [];
+  const candidates = fpsCandidates.length ? fpsCandidates : qualityCandidates;
   return (
     candidates.find((format) => getCodecKey(format.vcodec) === preferredCodec)?.format_id ??
     candidates[0]?.format_id ??
     ""
   );
+};
+
+const selectSubtitleInAppLanguage = (info: VideoInfo, locale: string): string[] => {
+  const full = locale.toLowerCase();
+  const base = full.split("-")[0];
+  for (const language of new Set([full, base])) {
+    if (!language || language === "live_chat") continue;
+    for (const [source, tracks] of [
+      ["sub", info.subtitles],
+      ["auto", info.automatic_captions],
+    ] as const) {
+      const match = Object.entries(tracks ?? {}).find(
+        ([key, entries]) => key.toLowerCase() === language && entries.length > 0,
+      );
+      if (match) return [`${source}:${match[0]}`];
+    }
+  }
+  return [];
 };
 
 /**
@@ -43,13 +68,12 @@ export const createPendingItem = (data: FetchedVideoData, quick = false): Pendin
       data.videoFormats,
       settingStore.preferredVideoCodec,
       maxHeight,
+      quick ? settingStore.quickPreferredFps : undefined,
     ),
-    selectedAudioFormat:
-      data.audioFormats.find(
-        (format) => getCodecKey(format.acodec) === settingStore.preferredAudioCodec,
-      )?.format_id ??
-      data.audioFormats[0]?.format_id ??
-      "",
+    // Raw audio IDs are per-entry. A playlist defaults to yt-dlp's own choice for each item.
+    selectedAudioFormat: data.isPlaylist
+      ? ""
+      : selectPreferredAudioFormat(data.audioFormats, settingStore.preferredAudioCodec),
     startTime: null,
     endTime: null,
     forceKeyframesAtCuts: false,
@@ -74,7 +98,16 @@ export const createPendingItem = (data: FetchedVideoData, quick = false): Pendin
     customArgs: quick
       ? settingStore.quickCustomArgs || settingStore.defaultCustomArgs
       : settingStore.defaultCustomArgs,
-    selectedSubtitles: [],
+    titleRegex: settingStore.titleRegex,
+    titleReplacement: settingStore.titleReplacement,
+    selectedSubtitles:
+      settingStore.autoSelectSubtitles &&
+      !quick &&
+      !data.isPlaylist &&
+      settingStore.defaultDownloadMode !== "audio" &&
+      !settingStore.defaultExtractAudio
+        ? selectSubtitleInAppLanguage(data.videoInfo, settingStore.locale)
+        : [],
     liveFromStart: data.videoInfo.is_live === true || data.videoInfo.live_status === "is_live",
   };
 };
@@ -138,6 +171,8 @@ export const usePendingStore = defineStore("pending", () => {
     item.audioFormats = data.audioFormats;
     item.isPlaylist = data.isPlaylist;
     item.playlistEntries = data.playlistEntries;
+    item.playlistIncomplete = data.playlistIncomplete;
+    item.playlistOverview = data.playlistOverview;
     const indices = data.playlistEntries.map((entry, i) => entry.playlist_index ?? i + 1);
     item.selectedPlaylistItems = data.isPlaylist
       ? wasPlaylist
@@ -154,7 +189,9 @@ export const usePendingStore = defineStore("pending", () => {
     );
     item.selectedAudioFormat = retainedAudio.length
       ? retainedAudio.join("+")
-      : (data.audioFormats[0]?.format_id ?? "");
+      : data.isPlaylist
+        ? ""
+        : (data.audioFormats[0]?.format_id ?? "");
   };
 
   /**

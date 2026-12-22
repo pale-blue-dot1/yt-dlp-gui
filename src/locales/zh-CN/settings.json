@@ -94,6 +94,10 @@
     "systemNotification": "系统通知",
     "all": "全部",
     "noOverwrites": "文件已存在时不覆盖",
+    "titleReplacement": "标题正则替换",
+    "titleReplacementHint": "对之后新解析的项目使用 Python 正则替换标题，再生成文件名和嵌入元数据。匹配规则留空即关闭。",
+    "titleRegexPlaceholder": "匹配规则",
+    "titleReplacementPlaceholder": "替换文本（可留空）",
     "defaultFfmpegArgs": "默认 FFmpeg 参数",
     "defaultFfmpegArgsHint": "自动应用到之后新解析的视频，每个下载任务仍可单独修改",
     "about": "关于",
@@ -118,6 +122,7 @@
     "systemBinaryNotice": "当前使用的是系统安装的 yt-dlp，「检测更新」只会更新应用管理的副本，不会影响实际使用的版本；请将上方「工具路径优先级」切换为「仅应用」，或通过系统包管理器更新",
     "showHomeTips": "显示首页提示",
     "playlistSubfolders": "将每个播放列表下载到独立子目录",
+    "autoSelectSubtitles": "自动选择一条与应用语言匹配的字幕",
     "startMaximized": "启动时最大化窗口",
     "jsRuntime": "JavaScript 运行时",
     "jsRuntimeHint": "Deno 可在应用内安装，其他运行时使用系统 PATH 中的可执行文件。"

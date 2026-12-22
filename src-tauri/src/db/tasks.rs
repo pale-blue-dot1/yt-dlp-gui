@@ -227,20 +227,6 @@ fn task_file_scope(output_file: Option<String>, params_raw: &str) -> TaskFileSco
     }
 }
 
-/// 按任务 ID 读取输出文件与下载目录
-pub fn get_task_file_scope(
-    conn: &Connection,
-    id: &str,
-) -> Result<Option<TaskFileScope>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT output_file, params_json FROM tasks WHERE id = ?1")?;
-    let mut rows = stmt.query_map(params![id], |row| {
-        let output_file: Option<String> = row.get(0)?;
-        let params_raw: String = row.get(1)?;
-        Ok(task_file_scope(output_file, &params_raw))
-    })?;
-    rows.next().transpose()
-}
-
 /// 查找输出文件恰好为 `path` 的任务
 pub fn find_task_by_output_file(
     conn: &Connection,
@@ -319,6 +305,39 @@ pub fn db_delete_task(state: State<'_, DatabaseState>, id: String) -> Result<(),
     Ok(())
 }
 
+/// 原子替换重试任务：失败时保留旧任务和日志。
+fn replace_task(
+    conn: &mut Connection,
+    old_id: &str,
+    task: &DownloadTaskRecord,
+) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+            params![task.id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if old_id == task.id || exists {
+        return Err("Retry task ID already exists".to_string());
+    }
+    upsert_task_internal(&tx, task).map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM tasks WHERE id = ?1", params![old_id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn db_replace_task(
+    state: State<'_, DatabaseState>,
+    old_id: String,
+    task: DownloadTaskRecord,
+) -> Result<(), String> {
+    let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
+    replace_task(&mut conn, &old_id, &task)
+}
+
 /// 批量删除指定 ID 的任务
 #[tauri::command]
 pub fn db_delete_tasks(state: State<'_, DatabaseState>, ids: Vec<String>) -> Result<(), String> {
@@ -369,15 +388,14 @@ mod tests {
             output_file: Some("/downloads/video.mp4".to_string()),
             download_dir: Some("/downloads".to_string()),
         };
-        assert_eq!(get_task_file_scope(&conn, "done").unwrap(), Some(expected));
         assert_eq!(
-            get_task_file_scope(&conn, "interrupted").unwrap(),
-            Some(TaskFileScope::default())
+            find_task_by_output_file(&conn, "/downloads/video.mp4").unwrap(),
+            Some(expected)
         );
-        assert_eq!(get_task_file_scope(&conn, "missing").unwrap(), None);
-        assert!(find_task_by_output_file(&conn, "/downloads/video.mp4")
-            .unwrap()
-            .is_some());
+        assert_eq!(
+            task_file_scope(None, r#"{ "downloadDir": "" }"#),
+            TaskFileScope::default()
+        );
         assert!(find_task_by_output_file(&conn, "/etc/passwd")
             .unwrap()
             .is_none());
@@ -385,6 +403,42 @@ mod tests {
             known_output_files(&conn).unwrap(),
             ["/downloads/video.mp4".to_string()].into_iter().collect()
         );
+    }
+
+    #[test]
+    fn retry_replacement_rolls_back_if_old_task_cannot_be_deleted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::schema::run_migrations(&conn).unwrap();
+        let original = DownloadTaskRecord {
+            id: "old".to_string(),
+            status: "error".to_string(),
+            logs: vec!["original diagnostic".to_string()],
+            ..Default::default()
+        };
+        let replacement = DownloadTaskRecord {
+            id: "new".to_string(),
+            status: "queued".to_string(),
+            ..Default::default()
+        };
+        upsert_task_internal(&conn, &original).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_delete BEFORE DELETE ON tasks
+             BEGIN SELECT RAISE(ABORT, 'delete failed'); END;",
+        )
+        .unwrap();
+
+        assert!(replace_task(&mut conn, "old", &replacement).is_err());
+        let rows = get_all_tasks(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, original.id);
+        assert_eq!(rows[0].logs, original.logs);
+
+        conn.execute_batch("DROP TRIGGER fail_delete;").unwrap();
+        replace_task(&mut conn, "old", &replacement).unwrap();
+        let rows = get_all_tasks(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, replacement.id);
+        assert_eq!(rows[0].status, "queued");
     }
 
     fn database_with_tasks() -> Connection {

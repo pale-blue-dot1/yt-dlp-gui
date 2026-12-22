@@ -71,13 +71,28 @@
   "detail": {
     "videoLink": "Video URL",
     "playlist": "Playlist",
+    "playlistPart": "Part {n}",
     "setDownloadDirFirst": "Please set a download directory first",
     "refreshSuccess": "Refreshed successfully",
     "startDownloadFailed": "Failed to start download",
     "audioOnly": "Audio Only",
     "videoOnly": "Video Only",
+    "automaticPlaylistAudio": "Automatic for each entry",
+    "playlistAudioIdHint": "A manually selected audio ID comes from the first analyzed entry and may not match the same language in other entries. Clear the selection for per-entry automatic audio.",
     "defaultQuality": "Default Quality",
     "unknownVideo": "Unknown Video",
+    "unknownResolution": "Unknown resolution",
+    "audioRole": {
+      "original": "Original",
+      "dubbed": "Dubbed",
+      "descriptive": "Audio Description",
+      "default": "Default"
+    },
+    "audioChannels": {
+      "mono": "Mono",
+      "stereo": "Stereo",
+      "multi": "{count}ch"
+    },
     "end": "End",
     "estimatedSize": "Estimated size:",
     "downloadNow": "Download Now",
