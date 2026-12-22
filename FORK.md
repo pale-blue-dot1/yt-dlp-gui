@@ -24,11 +24,11 @@ This is a fork of [imsyy/yt-dlp-gui](https://github.com/imsyy/yt-dlp-gui) with s
 Install the pnpm version the project pins (`packageManager` in `package.json`), globally with npm:
 
 ```bash
-npm install -g pnpm@11.12.0
+npm install -g pnpm@11.25.0
 ```
 
 - The build runs `pnpm build` itself, so a plain `pnpm` command must be on the PATH; `corepack pnpm` alone is not enough.
-- Use the pinned version, not the latest. pnpm 12 refuses to switch to 11.12.0 (it flags that release as broken for the standalone `@pnpm/exe` build) and runs itself instead, which can rewrite `pnpm-lock.yaml`. The npm package of 11.12.0 works fine.
+- Use the pinned version, not the latest: another version can rewrite `pnpm-lock.yaml`. Upstream moved the pin from 11.12.0 to 11.25.0 in v1.1.0 because pnpm 12 flags 11.12.0 as broken and refuses to switch to it.
 - npm may warn that pnpm's install scripts were skipped; pnpm runs without them.
 - When upstream moves the pin, install the new version the same way.
 

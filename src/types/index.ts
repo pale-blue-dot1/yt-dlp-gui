@@ -179,6 +179,8 @@ export interface DownloadTaskParams {
   limitRate: string | null;
   ffmpegArgs: string | null;
   customArgs: string | null;
+  titleRegex?: string | null;
+  titleReplacement?: string | null;
   subtitles: string[];
   startTime: number | null;
   endTime: number | null;
@@ -217,6 +219,8 @@ export interface DownloadTask {
 }
 
 export interface FetchedVideoData {
+  playlistIncomplete?: boolean;
+  playlistOverview?: boolean;
   url: string;
   videoInfo: VideoInfo;
   videoFormats: VideoFormat[];
@@ -226,6 +230,8 @@ export interface FetchedVideoData {
 }
 
 export interface PendingItem extends FetchedVideoData {
+  titleRegex: string;
+  titleReplacement: string;
   id: string;
   createdAt: number;
   selectedPlaylistItems: number[];
@@ -256,6 +262,7 @@ export interface PendingItem extends FetchedVideoData {
 }
 
 export interface PlaylistEntry {
+  _type?: string;
   playlist_index?: number | null;
   id: string;
   title: string;
@@ -294,6 +301,7 @@ export interface VideoInfo {
   /** Playlist fields — present when the URL is a playlist */
   _type?: string;
   entries?: Array<PlaylistEntry | null>;
+  requested_entries?: number[];
   playlist_count?: number;
 }
 
@@ -417,4 +425,36 @@ export interface ChannelEnrichProgressPayload {
   done: number;
   fixed: number;
   message?: string | null;
+}
+
+export interface MediaProbeInfo {
+  path: string;
+  fileSize: number;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  hasAudio: boolean;
+  bitRate: number | null;
+}
+
+export interface VideoCompressResult {
+  inputPath: string;
+  outputPath: string;
+  inputSize: number;
+  outputSize: number;
+  duration: number | null;
+  elapsedMs: number;
+}
+
+export interface HwAccelOption {
+  id: "nvenc" | "qsv" | "amf" | "videotoolbox";
+  label: string;
+}
+
+export interface AvailableVideoEncoders {
+  hwAccels: HwAccelOption[];
+  encoders: string[];
 }

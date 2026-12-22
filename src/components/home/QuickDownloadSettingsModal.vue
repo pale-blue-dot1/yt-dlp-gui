@@ -16,6 +16,12 @@ const qualityOptions = [
   { label: "360p", value: 360 },
 ];
 
+const frameRateOptions = computed(() => [
+  { label: t("common.default"), value: 0 },
+  { label: "30 fps", value: 30 },
+  { label: "60 fps", value: 60 },
+]);
+
 /** 与标准界面 ExtraOptionsCard 保持一致：空值显示“不转换 / 不限速”而非“—” */
 const recodeOptions = computed(() => [
   { label: t("detail.noConversion"), value: "" },
@@ -23,6 +29,7 @@ const recodeOptions = computed(() => [
   { label: "MKV", value: "mkv" },
   { label: "WebM", value: "webm" },
   { label: "MP3", value: "mp3" },
+  { label: "M4A (AAC)", value: "m4a" },
   { label: "FLAC", value: "flac" },
 ]);
 
@@ -72,6 +79,17 @@ const limitRateOptions = computed(() => [
         <n-select
           v-model:value="settingStore.quickMaxHeight"
           :options="qualityOptions"
+          size="small"
+          class="compact-select"
+        />
+      </n-flex>
+
+      <n-flex v-if="settingStore.quickDownloadMode !== 'audio'" align="center" :size="8">
+        <n-text depth="3" class="option-label">{{ $t("home.quickPreferredFps") }}</n-text>
+        <n-select
+          v-model:value="settingStore.quickPreferredFps"
+          :aria-label="$t('home.quickPreferredFps')"
+          :options="frameRateOptions"
           size="small"
           class="compact-select"
         />

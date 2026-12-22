@@ -191,6 +191,13 @@ const handleDownload = async () => {
           class="section-card"
         />
 
+        <n-alert v-if="activeItem.playlistOverview" type="info" class="section-card">
+          {{ $t("home.fastPlaylistOverview") }}
+        </n-alert>
+        <n-alert v-if="activeItem.playlistIncomplete" type="warning" class="section-card">
+          {{ $t("home.playlistIncomplete") }}
+        </n-alert>
+
         <n-card
           v-if="activeItem.isPlaylist && activeItem.playlistEntries.length > 0"
           size="small"
@@ -240,6 +247,7 @@ const handleDownload = async () => {
           v-model:download-mode="activeItem.downloadMode"
           v-model:selected-video-format="activeItem.selectedVideoFormat"
           v-model:selected-audio-format="activeItem.selectedAudioFormat"
+          :is-playlist="activeItem.isPlaylist"
           :video-formats="activeItem.videoFormats"
           :extract-audio="activeItem.extractAudio"
           :audio-formats="activeItem.audioFormats"
