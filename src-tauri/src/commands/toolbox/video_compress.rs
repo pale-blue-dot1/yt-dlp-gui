@@ -1,6 +1,7 @@
 //! 视频压缩 / 压制工具任务实现。
 
 use super::ffmpeg_common::{probe_media, run_ffmpeg_with_progress};
+use super::save_target::SaveTargets;
 use crate::db::{self, tool_tasks};
 use crate::utils;
 use serde::Serialize;
@@ -116,7 +117,9 @@ impl CompressOptions {
         let extra_args = if extra_args_raw.is_empty() {
             Vec::new()
         } else {
-            utils::split_command_line_args(extra_args_raw)?
+            let args = utils::split_command_line_args(extra_args_raw)?;
+            validate_compress_extra_args(&args)?;
+            args
         };
 
         Ok(Self {
@@ -136,6 +139,45 @@ impl CompressOptions {
             extra_args,
         })
     }
+}
+
+/// 自定义 FFmpeg 参数中允许、且带一个取值的输出选项（按 `:` 之前的名称匹配，
+/// 因此 `-b:v`、`-profile:v` 这类带流说明符的写法同样适用）。
+///
+/// 这些选项都不读写文件。自定义参数位于输出文件之前，裸参数会成为额外的输出文件，
+/// `-i`、滤镜（`movie=`、`subtitles=` 等可读任意文件）、`-x264-params`（`stats=`）、
+/// `-passlogfile`、`-f` 等都可能读写对话框之外的路径，因此只放行白名单。
+const COMPRESS_OPTIONS_WITH_VALUE: &[&str] = &[
+    "b", "maxrate", "minrate", "bufsize", "crf", "qp", "q", "preset", "tune", "profile", "level",
+    "g", "keyint_min", "bf", "refs", "sc_threshold", "threads", "r", "fps_mode", "vsync", "ac",
+    "ar", "pix_fmt", "color_primaries", "color_trc", "colorspace", "color_range", "map",
+    "map_metadata", "map_chapters", "metadata", "ss", "t", "to", "c", "codec", "movflags", "tag",
+];
+
+/// 自定义 FFmpeg 参数中允许的无值开关
+const COMPRESS_FLAG_OPTIONS: &[&str] = &["an", "vn", "sn", "dn", "shortest"];
+
+/// 只放行白名单内的 FFmpeg 输出选项，拒绝其余一切（包括裸参数）。
+fn validate_compress_extra_args(args: &[String]) -> Result<(), String> {
+    let not_allowed = |arg: &str| format!("err_compress_arg_not_allowed:{arg}");
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let name = arg
+            .strip_prefix('-')
+            .filter(|rest| !rest.starts_with('/'))
+            .and_then(|rest| rest.split(':').next())
+            .unwrap_or_default();
+        if COMPRESS_FLAG_OPTIONS.contains(&name) {
+            continue;
+        }
+        if !COMPRESS_OPTIONS_WITH_VALUE.contains(&name) {
+            return Err(not_allowed(arg));
+        }
+        if iter.next().is_none() {
+            return Err(not_allowed(arg));
+        }
+    }
+    Ok(())
 }
 
 fn map_nvenc_preset(preset: &str) -> &'static str {
@@ -366,8 +408,8 @@ pub(super) async fn tool_compress_video(
         return Err("err_same_input_output_path".into());
     }
 
-    let destination = std::path::absolute(&opts.output_path)
-        .map_err(|e| format!("err_save_compressed_video:{e}"))?;
+    // 输出路径必须是用户刚在后端“另存为”对话框中选定的路径，用过即作废
+    let destination = app.state::<SaveTargets>().take(&opts.output_path)?;
     let parent = destination
         .parent()
         .ok_or_else(|| "err_output_path_required".to_string())?;
@@ -538,5 +580,43 @@ mod tests {
         let args = build_compress_args("in.mp4", &opts, false, &opts.output_path);
         assert!(args.contains(&"-an".to_string()));
         assert!(!args.contains(&"+faststart".to_string()));
+    }
+
+    fn split(input: &str) -> Vec<String> {
+        utils::split_command_line_args(input).unwrap()
+    }
+
+    #[test]
+    fn extra_args_accept_allowlisted_output_options() {
+        for input in [
+            "-maxrate 4M -bufsize 8M",
+            "-b:v 2000k -profile:v high -level 4.1 -g 120",
+            "-map_metadata -1 -metadata title=clip -sn -shortest",
+            "-tag:v hvc1 -r 30000/1001 -ss 10 -t 5",
+        ] {
+            assert!(validate_compress_extra_args(&split(input)).is_ok(), "{input}");
+        }
+    }
+
+    #[test]
+    fn extra_args_reject_files_inputs_filters_and_unknown_options() {
+        for input in [
+            // 裸参数会成为额外的输出文件
+            "C:/Windows/evil.mp4",
+            "-c:v libx264 /tmp/other.mp4",
+            "-i /etc/passwd",
+            "-vf movie=/etc/passwd",
+            "-filter_complex_script graph.txt",
+            "-x264-params stats=/tmp/x.log",
+            "-passlogfile /tmp/pass",
+            "-f segment",
+            "-/vf graph.txt",
+            "-dump_attachment:t out.bin",
+            // 缺少取值
+            "-maxrate",
+        ] {
+            let error = validate_compress_extra_args(&split(input)).unwrap_err();
+            assert!(error.starts_with("err_compress_arg_not_allowed:"), "{input}");
+        }
     }
 }

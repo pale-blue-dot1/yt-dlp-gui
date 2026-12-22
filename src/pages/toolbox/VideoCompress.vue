@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { formatDuration, formatFileSize, showErrorDialog } from "@/utils/format";
+import { pickSavePath } from "@/utils/saveDialog";
 import { goToolList } from "@/utils/toolbox";
 import { useStatusStore } from "@/stores/status";
 import { useToolTask } from "@/composables/useToolTask";
@@ -28,6 +29,8 @@ const goBack = () => goToolList(router);
 
 const inputPath = ref("");
 const outputPath = ref("");
+// 后端只接受刚从 pickSavePath 选出、尚未使用的输出路径
+const pickedOutputPath = ref<string | null>(null);
 const probing = ref(false);
 const probingEncoders = ref(false);
 const probeInfo = ref<MediaProbeInfo | null>(null);
@@ -221,17 +224,27 @@ const handleSelectInput = async () => {
   }
 };
 
-const handleSelectOutput = async () => {
-  if (loading.value) return;
+const chooseOutputPath = async (): Promise<string | null> => {
   const defaultPath =
     outputPath.value.trim() || buildDefaultOutputPath(inputPath.value, container.value);
-  const selected = await save({
+  const selected = await pickSavePath({
     title: t("toolbox.compressSelectOutput"),
     defaultPath: defaultPath || `compressed.${container.value}`,
     filters: [{ name: container.value.toUpperCase(), extensions: [container.value] }],
   });
   if (selected) {
     outputPath.value = selected;
+    pickedOutputPath.value = selected;
+  }
+  return selected;
+};
+
+const handleSelectOutput = async () => {
+  if (loading.value) return;
+  try {
+    await chooseOutputPath();
+  } catch (e: unknown) {
+    showErrorDialog(String(e));
   }
 };
 
@@ -318,9 +331,16 @@ const crfHint = computed(() => {
 
 const handleStart = async () => {
   const src = inputPath.value.trim();
-  const dst = outputPath.value.trim();
-  if (!src || !dst) return;
+  if (!src || !outputPath.value.trim()) return;
   try {
+    // 输出路径未经对话框确认（手动输入、自动生成或改过扩展名）时，先在对话框中确认
+    let dst = outputPath.value.trim();
+    if (dst !== pickedOutputPath.value) {
+      const selected = await chooseOutputPath();
+      if (!selected) return;
+      dst = selected;
+    }
+    pickedOutputPath.value = null;
     await start(src, {
       outputPath: dst,
       container: container.value,

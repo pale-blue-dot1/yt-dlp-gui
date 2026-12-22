@@ -136,6 +136,7 @@
     "err_output_path_required": "请指定输出文件路径",
     "err_same_input_output_path": "输出路径不能与输入文件相同",
     "err_compress_output_exists": "输出文件已存在，请选择其他路径",
+    "err_compress_arg_not_allowed": "自定义 FFmpeg 参数中不允许此选项，只接受不读写文件的编码选项",
     "err_save_compressed_video": "无法保存压缩后的视频",
     "err_run_ffmpeg": "运行 FFmpeg 失败",
     "err_run_ffprobe": "运行 FFprobe 失败",

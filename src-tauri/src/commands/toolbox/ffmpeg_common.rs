@@ -73,7 +73,8 @@ fn parse_fps(raw: &str) -> Option<f64> {
 /// 使用 ffprobe 探测本地媒体文件信息
 pub(super) async fn probe_media(app: &AppHandle, input_path: &str) -> Result<MediaProbeInfo, String> {
     let path = Path::new(input_path);
-    if !path.is_file() {
+    // 只接受本地绝对路径的普通文件，避免被 FFmpeg 当作 `concat:`、`http:` 等协议地址
+    if !path.is_absolute() || !path.is_file() {
         return Err("err_input_file_not_found".into());
     }
     let file_size = tokio::fs::metadata(path)
